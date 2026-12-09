@@ -113,7 +113,10 @@ python scripts/bench_storage.py --iterations 100
 # 4. Modeled 15-turn trajectory & sensitivity analysis
 python scripts/eval_ab.py
 
-# 5. Interactive REPL for local testing
+# 5. Real SWE-bench A/B runner (see SWE_BENCHMARK.md)
+python scripts/swebench_ab.py --preset gemini --limit 5 --dry-run
+
+# 6. Interactive REPL for local testing
 python scripts/repl.py --adapter json_file
 ```
 

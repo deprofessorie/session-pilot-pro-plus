@@ -116,3 +116,29 @@ Rather than inventing synthetic comparison figures, Session Pilot Pro Plus direc
 1. **Use TokenEconomizer** when you have a Python 3.10+ environment with Claude Code / OpenCode, need automated statistical learning from logs, and have budget for background proposer LLMs.
 2. **Use Ponytail** when you want deep minimal-diff rule files across Cursor, Qoder, Copilot, Cline, and Claude Code.
 3. **Use Session Pilot Pro Plus** when you need **offline, zero-dependency session persistence, a curated repo fact bank with zero auxiliary LLM bills, and a single portable Markdown contract that functions across both CLI harnesses and web-based agents (ChatGPT Web, Claude.ai).**
+
+
+---
+
+## 6. Verified Colab T4 Storage & Live SWE-bench Lite A/B Pilot (Gemini)
+
+### Storage & Reliability Verification (Google Colab T4 Linux)
+- **Feature Verification (`scripts/verify.py`):** **37 / 37 Passed** on both `json_file` and `sqlite` adapters.
+- **Stress & Security Audit (`tests/stress_audit.py`):** **30 / 30 Passed (100.0%)**, **0 silent corruptions**.
+- **Storage Engine (`scripts/bench_storage.py`, 100 iterations on Colab T4):**
+  - `json_file`: `0.67 ms/op` save, `0.15 ms/op` load, `1,502.4 ops/sec` (`9.1 KB`)
+  - `sqlite`: `8.92 ms/op` save, `0.48 ms/op` load, `112.1 ops/sec` (`60.0 KB`)
+
+### Live SWE-bench Lite A/B Pilot (`scripts/swebench_ab.py`)
+Executed on **Google Colab (T4 Linux)** against `princeton-nlp/SWE-bench_Lite` (`--limit 2 --max-turns 6`, `gemini-flash-lite-latest`):
+
+| Metric | Condition A (Baseline) | Condition B (SP++) | Delta |
+| :--- | :---: | :---: | :---: |
+| **Patches Generated** | 0 / 2 | 0 / 2 | - |
+| **Avg Turns / Task** | 6.0 | 6.0 | +0.0% |
+| **Prompt (Input) Tokens** | 28,417 | 20,930 | **-26.3%** |
+| **Completion (Output) Tokens** | 342 | 334 | **-2.3%** |
+| **Total Tokens** | 28,759 | 21,264 | **-26.1%** |
+| **Est. API Cost (USD)** | $0.0045 | $0.0033 | **-26.7%** |
+
+*Scope & Notes:* This 2-instance pilot used a 6-turn free-tier cap (`status=max_turns` for both conditions); increasing `--max-turns` to `12–15` on a higher-RPD/billed key is recommended for full patch submission and `swebench` Docker/Modal resolve-rate scoring. See [`SWE_BENCHMARK.md`](SWE_BENCHMARK.md) for reproduction steps.
