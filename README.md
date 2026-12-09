@@ -1,22 +1,34 @@
+<div align="center">
+
+<img src="logo.svg" alt="Session Pilot Pro Plus Logo" width="104" height="104" />
+
 # Session Pilot Pro Plus
 
-<div align="center">
+**Stop paying the AI Context Tax.**  
+*Ultra-lightweight (<180 tokens), zero-dependency session memory, repo fact bank, and cost-control router for AI coding agents.*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10+-green.svg)](https://www.python.org/)
 [![CI: Automated](https://img.shields.io/badge/CI-Automated%20(Ubuntu%20%2B%20Windows)-blue.svg)](.github/workflows/ci.yml)
 [![Tests: 37/37 Passed](https://img.shields.io/badge/Tests-37%2F37%20Passed-brightgreen.svg)](scripts/verify.py)
 [![Reliability Audit: 30/30](https://img.shields.io/badge/Stress%20Audit-30%2F30%20Passed-brightgreen.svg)](tests/stress_audit.py)
+[![SWE-bench Lite Pilot: -26.1% Tokens](https://img.shields.io/badge/SWE--bench%20Lite%20Pilot--26.1%25%20Tokens-0ea5e9.svg)](BENCHMARKS.md)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20(Pure%20Stdlib)-orange.svg)](adapters/)
-[![Release: v3.0.1](https://img.shields.io/badge/Release-v3.0.1%20(Honest%20Rebuild)-purple.svg)](https://github.com/deprofessorie/session-pilot-pro-plus)
-
-**Lightweight, zero-dependency session memory, context discipline, and execution router for AI coding agents.**
+[![Release: v3.0.1](https://img.shields.io/badge/Release-v3.0.1-purple.svg)](https://github.com/deprofessorie/session-pilot-pro-plus)
 
 </div>
 
 ---
 
-Session Pilot Pro Plus provides **offline task-state persistence, repository facts harvesting, and senior-dev prompt discipline** in a single compact specification (< 180 tokens base). It is designed to work across both CLI harnesses (Claude Code, OpenCode, Codex CLI, Antigravity) and web-only interfaces (ChatGPT, Claude.ai) without requiring secondary model billing.
+### Why Developers Switch to Session Pilot Pro Plus
+Every time a coding agent restarts, compacts, or switches tasks, it burns thousands of tokens re-reading files, re-discovering `test`/`build` commands, and writing verbose diffs. **Session Pilot Pro Plus** fixes that in **under 180 base tokens**:
+
+- **1-Turn Context Resume (`sp.py recall`):** Restores `done` / `next` checkpoints and project facts instantly—no re-scanning `git log` or directory trees.
+- **Measured Real-World Savings:** Cut **-26.1% total tokens (-26.7% API cost)** in our live `SWE-bench_Lite` Gemini Flash-Lite A/B pilot and up to **-67.5%** in 15-turn modeled workflows ([see benchmarks](BENCHMARKS.md)).
+- **Zero Dependencies & Zero Extra LLM Bills:** Pure Python 3.10+ stdlib (`json_file` at **1,502 ops/sec** or `sqlite` WAL)—never spawns expensive judge/proposer LLM calls.
+- **Drop-In Everywhere:** Works in **Claude Code**, **Antigravity / Gemini CLI**, **OpenCode**, **Codex CLI**, and even web chats (**ChatGPT**, **Claude.ai**).
+
+Session Pilot Pro Plus combines **offline task-state persistence, repository facts harvesting, and senior-dev prompt discipline** in a single portable package.
 
 ## 1. Architectural Model: Mechanism Grading
 
@@ -122,6 +134,18 @@ python scripts/repl.py --adapter json_file
 
 ---
 
-## 6. License
+## 6. Star & Share
+
+If **Session Pilot Pro Plus** saves you tokens, quota, or debugging time:
+- **Star the repo** on GitHub so other AI developers can find it.
+- **Share the 10-second install** with your team:
+  ```bash
+  git clone https://github.com/deprofessorie/session-pilot-pro-plus.git ~/.claude/skills/session-pilot-pro-plus
+  ```
+- **Run the benchmark yourself** on your favorite model with [`SWE_BENCHMARK.md`](SWE_BENCHMARK.md) and open a PR with your results!
+
+---
+
+## 7. License
 
 MIT License © 2026 deProfessori
