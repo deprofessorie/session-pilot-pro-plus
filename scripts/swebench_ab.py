@@ -44,6 +44,15 @@ Rules:
 3. No Redundant Reads: Never re-read identical slices or re-run identical searches.
 4. Verify & Submit: Run targeted tests, then call `submit_patch`."""
 
+PONYTAIL_SYSTEM_PROMPT = """You are a lazy senior software engineer (Ponytail discipline).
+Rules:
+1. YAGNI & Minimal Diffs: Write the smallest working fix. Never refactor unrelated code or add unrequested abstractions.
+2. Verify: Run relevant tests, then call `submit_patch` with a brief transparency note."""
+
+CAVEMAN_SYSTEM_PROMPT = """Expert SWE-bench engineer. Caveman terse dialect.
+Drop filler, articles, pleasantries. Short fragments only.
+Find bug -> minimal edit -> test -> `submit_patch`."""
+
 TOOLS_SCHEMA = [
     {
         "type": "function",
@@ -359,7 +368,12 @@ def _run_instance_condition(
     if condition == "sp_plus":
         sp_context = _run_sp_cmd(["recall", "--session", instance_id], sp_env)
 
-    system_prompt = BASELINE_SYSTEM_PROMPT if condition == "baseline" else SP_PLUS_SYSTEM_PROMPT
+    system_prompt = {
+        "baseline": BASELINE_SYSTEM_PROMPT,
+        "sp_plus": SP_PLUS_SYSTEM_PROMPT,
+        "ponytail": PONYTAIL_SYSTEM_PROMPT,
+        "caveman": CAVEMAN_SYSTEM_PROMPT,
+    }.get(condition, BASELINE_SYSTEM_PROMPT)
     user_prompt = (
         f"Repository: {instance['repo']}\n"
         f"Instance ID: {instance_id}\n"
@@ -486,10 +500,15 @@ def _load_instances(dataset: str, dataset_file: str | None, offset: int, limit: 
     return [dict(ds[i]) for i in range(offset, end)]
 
 
-def _write_report(out_dir: Path, metrics: list[dict], dataset: str, model: str, in_price: float, out_price: float) -> None:
-    base = [m for m in metrics if m["condition"] == "baseline"]
-    sp = [m for m in metrics if m["condition"] == "sp_plus"]
-
+def _write_report(
+    out_dir: Path,
+    metrics: list[dict],
+    dataset: str,
+    model: str,
+    in_price: float,
+    out_price: float,
+    conditions: list[str],
+) -> None:
     def _agg(rows: list[dict]) -> dict:
         n = max(1, len(rows))
         in_tok = sum(r["prompt_tokens"] for r in rows)
@@ -508,42 +527,44 @@ def _write_report(out_dir: Path, metrics: list[dict], dataset: str, model: str, 
             "estimated_cost_usd": round(cost, 4),
         }
 
-    agg_a = _agg(base)
-    agg_b = _agg(sp)
+    aggs = {c: _agg([m for m in metrics if m["condition"] == c]) for c in conditions}
+    base_agg = aggs.get("baseline") or next(iter(aggs.values()))
 
     def _pct(a: float, b: float) -> str:
         if a == 0:
             return "0.0%"
         return f"{((b - a) / a) * 100:+.1f}%"
 
-    report = "\n".join(
+    lines = [
+        "# SWE-bench Multi-Condition Benchmark Report",
+        "",
+        f"- **Dataset:** `{dataset}`",
+        f"- **Model:** `{model}`",
+        f"- **Instances:** {base_agg['count']}",
+        "",
+        "| Condition | Patches | Avg Turns | Input Tokens | Output Tokens | Total Tokens | Delta vs Baseline | Est. Cost |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+    for c in conditions:
+        a = aggs[c]
+        delta = "—" if c == "baseline" else _pct(base_agg["total_tokens"], a["total_tokens"])
+        lines.append(
+            f"| **{c}** | {a['patches_generated']} / {a['count']} | {a['avg_turns']} | "
+            f"{a['prompt_tokens']:,} | {a['completion_tokens']:,} | {a['total_tokens']:,} | "
+            f"{delta} | ${a['estimated_cost_usd']:.4f} |"
+        )
+    lines.extend(
         [
-            "# SWE-bench A/B Report: Baseline vs Session Pilot Pro Plus",
-            "",
-            f"- **Dataset:** `{dataset}`",
-            f"- **Model:** `{model}`",
-            f"- **Instances:** {agg_a['count']}",
-            "",
-            "| Metric | Condition A (Baseline) | Condition B (SP++) | Delta |",
-            "| :--- | :---: | :---: | :---: |",
-            f"| **Patches Generated** | {agg_a['patches_generated']} / {agg_a['count']} | {agg_b['patches_generated']} / {agg_b['count']} | - |",
-            f"| **Avg Turns / Task** | {agg_a['avg_turns']} | {agg_b['avg_turns']} | {_pct(agg_a['avg_turns'], agg_b['avg_turns'])} |",
-            f"| **Prompt (Input) Tokens** | {agg_a['prompt_tokens']:,} | {agg_b['prompt_tokens']:,} | {_pct(agg_a['prompt_tokens'], agg_b['prompt_tokens'])} |",
-            f"| **Completion (Output) Tokens** | {agg_a['completion_tokens']:,} | {agg_b['completion_tokens']:,} | {_pct(agg_a['completion_tokens'], agg_b['completion_tokens'])} |",
-            f"| **Total Tokens** | {agg_a['total_tokens']:,} | {agg_b['total_tokens']:,} | {_pct(agg_a['total_tokens'], agg_b['total_tokens'])} |",
-            f"| **Est. API Cost (USD)** | ${agg_a['estimated_cost_usd']:.4f} | ${agg_b['estimated_cost_usd']:.4f} | {_pct(agg_a['estimated_cost_usd'], agg_b['estimated_cost_usd'])} |",
             "",
             "## Next Step: Score Resolve Rate",
-            "Run official SWE-bench evaluation on both prediction files (via Modal or local Docker):",
             "```bash",
-            f"python -m swebench.harness.run_evaluation --dataset_name {dataset} --predictions_path {out_dir / 'predictions_baseline.jsonl'} --max_workers 2 --run_id baseline --modal true",
             f"python -m swebench.harness.run_evaluation --dataset_name {dataset} --predictions_path {out_dir / 'predictions_sp_plus.jsonl'} --max_workers 2 --run_id sp_plus --modal true",
             "```",
         ]
     )
-    (out_dir / "ab_report.md").write_text(report + "\n", encoding="utf-8")
+    (out_dir / "ab_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (out_dir / "ab_metrics.json").write_text(
-        json.dumps({"baseline": agg_a, "sp_plus": agg_b, "instances": metrics}, indent=2),
+        json.dumps({"summary": aggs, "instances": metrics}, indent=2),
         encoding="utf-8",
     )
 
@@ -562,6 +583,7 @@ def main() -> int:
     parser.add_argument("--out-dir", default="results_swebench", help="Output directory")
     parser.add_argument("--in-price", type=float, default=0.15, help="Input $/1M tokens")
     parser.add_argument("--out-price", type=float, default=0.60, help="Output $/1M tokens")
+    parser.add_argument("--conditions", default="baseline,sp_plus", help="Comma-separated conditions: baseline,sp_plus,ponytail,caveman")
     parser.add_argument("--dry-run", action="store_true", help="Validate pipeline without calling LLM or cloning")
     args = parser.parse_args()
 
@@ -578,21 +600,21 @@ def main() -> int:
         print("Error: Set GEMINI_API_KEY / OPENAI_API_KEY or pass --api-key (or use --dry-run).", file=sys.stderr)
         return 1
 
+    conditions = [c.strip() for c in args.conditions.split(",") if c.strip()]
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     instances = _load_instances(args.dataset, args.dataset_file, args.offset, args.limit)
-    print(f"Loaded {len(instances)} instance(s). Running A/B (baseline vs sp_plus)...")
+    print(f"Loaded {len(instances)} instance(s). Running conditions: {', '.join(conditions)}...")
 
     all_metrics: list[dict] = []
-    preds_a: list[dict] = []
-    preds_b: list[dict] = []
+    preds_by_cond: dict[str, list[dict]] = {c: [] for c in conditions}
 
     work_root = Path(tempfile.mkdtemp(prefix="swebench_ab_repos_"))
     try:
         for idx, inst in enumerate(instances, start=1):
             iid = inst["instance_id"]
             print(f"[{idx}/{len(instances)}] {iid}")
-            for cond in ("baseline", "sp_plus"):
+            for cond in conditions:
                 repo_dir = work_root if args.dry_run else _prepare_repo(inst, work_root)
                 res = _run_instance_condition(
                     instance=inst,
@@ -605,15 +627,13 @@ def main() -> int:
                     dry_run=args.dry_run,
                 )
                 all_metrics.append(res)
-                pred_row = {
-                    "instance_id": iid,
-                    "model_name_or_path": res["model_name_or_path"],
-                    "model_patch": res["model_patch"],
-                }
-                if cond == "baseline":
-                    preds_a.append(pred_row)
-                else:
-                    preds_b.append(pred_row)
+                preds_by_cond[cond].append(
+                    {
+                        "instance_id": iid,
+                        "model_name_or_path": res["model_name_or_path"],
+                        "model_patch": res["model_patch"],
+                    }
+                )
                 print(
                     f"  - {cond:<8}: status={res['status']} turns={res['turns']} "
                     f"tokens={res['total_tokens']} ({res['elapsed_s']}s)"
@@ -621,13 +641,11 @@ def main() -> int:
     finally:
         shutil.rmtree(work_root, ignore_errors=True)
 
-    (out_dir / "predictions_baseline.jsonl").write_text(
-        "\n".join(json.dumps(r) for r in preds_a) + "\n", encoding="utf-8"
-    )
-    (out_dir / "predictions_sp_plus.jsonl").write_text(
-        "\n".join(json.dumps(r) for r in preds_b) + "\n", encoding="utf-8"
-    )
-    _write_report(out_dir, all_metrics, args.dataset, args.model, args.in_price, args.out_price)
+    for cond, rows in preds_by_cond.items():
+        (out_dir / f"predictions_{cond}.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+        )
+    _write_report(out_dir, all_metrics, args.dataset, args.model, args.in_price, args.out_price, conditions)
     print(f"Done! Report written to: {out_dir / 'ab_report.md'}")
     return 0
 

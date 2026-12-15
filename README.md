@@ -134,7 +134,16 @@ Run the exact same coding-agent loop via [`scripts/swebench_ab.py`](scripts/sweb
 
 > **Honest Interpretation:** On short 1–2 turn tasks or runs capped before completion, `sp_fact`/`sp_checkpoint` tool schemas add ~150–300 input tokens per turn. On multi-turn debugging/resumption workflows (e.g., `astropy-13033` above at **-60.9% tokens**, and the 15-turn modeled trajectory in `eval_ab.py` at **-67.95% tokens**), SP++ eliminates repeated discovery and cuts total spend.
 
-### B. Automated Verification & Local Suites (0 External Dependencies)
+### B. Head-to-Head Peer Discipline Run (`SWE-bench_Lite`, `gemini-flash-lite-latest`, `max_turns=10`)
+Executed via `python scripts/swebench_ab.py --conditions baseline,sp_plus,ponytail,caveman --limit 3` (2 instances completed across all 4 conditions; instance 3 hit Gemini's 15-RPM free-tier cap):
+
+| Instance | `baseline` | `sp_plus` | `ponytail` | `caveman` |
+| :--- | :---: | :---: | :---: | :---: |
+| `astropy__astropy-12907` | 12,986 tok (18.5s) | 27,780 tok (50.0s) | 12,862 tok (26.4s) | 12,984 tok (40.9s) |
+| `astropy__astropy-14182` | 15,473 tok (38.2s) | 15,765 tok (24.3s) | 27,727 tok (53.0s) | 18,809 tok (28.8s) |
+| **2-Instance Total** | **28,459 tok** | **43,545 tok** | **40,589 tok** | **31,793 tok** |
+
+### C. Automated Verification & Local Suites (0 External Dependencies)
 
 ```bash
 # 1. Feature & Mother Engine verification suite (53/53 passed on both adapters)
