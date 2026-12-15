@@ -144,6 +144,9 @@ class SessionStore:
             "style": None,
             "global_style": None,
             "ponytail_mode": None,
+            "parent_session": None,
+            "forked_at": None,
+            "context_summary": "",
             "checkpoints": [],
             "learned_facts": [],
             "created_at": _now(),
@@ -173,6 +176,7 @@ class SessionStore:
         goal: Optional[str] = None,
         status: Optional[str] = None,
         checkpoints: Optional[List[dict]] = None,
+        context_summary: Optional[str] = None,
     ) -> dict:
         """Append a checkpoint or set checkpoints list; update optional fields."""
         state = self.load(session_id)
@@ -206,6 +210,8 @@ class SessionStore:
             state["goal"] = goal
         if status is not None:
             state["status"] = status
+        if context_summary is not None:
+            state["context_summary"] = context_summary
 
         state["updated_at"] = _now()
         _atomic_write(_session_path(session_id, base=self.sessions_dir), state)
@@ -244,6 +250,47 @@ class SessionStore:
         if isinstance(state, dict):
             return state
         return self.create(session_id, title, goal)
+
+    def fork(self, source_session_id: str, new_session_id: str, title: Optional[str] = None) -> dict:
+        """
+        Explicitly fork/branch a new isolated session from `source_session_id`.
+        Copies checkpoints, goal, style, context_summary, and per-session memory
+        without mutating the source session.
+        """
+        src = self.load(source_session_id)
+        if not isinstance(src, dict):
+            raise FileNotFoundError(f"Source session '{source_session_id}' not found")
+
+        now = _now()
+        forked_state = {
+            "id": new_session_id,
+            "title": title or f"{src.get('title') or source_session_id} (fork)",
+            "goal": src.get("goal", ""),
+            "status": "active",
+            "style": src.get("style"),
+            "global_style": src.get("global_style"),
+            "ponytail_mode": src.get("ponytail_mode"),
+            "parent_session": source_session_id,
+            "forked_at": now,
+            "context_summary": src.get("context_summary", ""),
+            "checkpoints": [dict(cp) for cp in src.get("checkpoints", [])],
+            "learned_facts": list(src.get("learned_facts", [])),
+            "created_at": now,
+            "updated_at": now,
+        }
+        _atomic_write(_session_path(new_session_id, base=self.sessions_dir), forked_state)
+
+        # Copy per-session memory namespace if present
+        src_ns = self.memory_dir / _safe_component(f"session:{source_session_id}")
+        if src_ns.exists():
+            dst_ns = self.memory_dir / _safe_component(f"session:{new_session_id}")
+            dst_ns.mkdir(parents=True, exist_ok=True)
+            for f in src_ns.glob("*.json"):
+                data = _read_json(f)
+                if isinstance(data, dict) and "key" in data:
+                    self.memory_write(f"session:{new_session_id}", data["key"], data.get("value"))
+
+        return forked_state
 
     # ─── Project KV Store (SP persist) ──────────────────────────────────
     def kv_set(self, project: str, key: str, value: Any) -> None:

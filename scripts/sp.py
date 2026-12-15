@@ -29,6 +29,7 @@ import os
 import re
 import sys
 import time
+import uuid
 from pathlib import Path
 
 # Force UTF-8 on Windows
@@ -74,31 +75,31 @@ def scrub_secrets(s: str) -> str:
     return s
 
 
+SESSION_ENV_VARS = (
+    "SESSION_PILOT_ID",
+    "CLAUDE_SESSION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "OPENCODE_SESSION_ID",
+    "HERMES_SESSION_ID",
+    "CODEX_SESSION_ID",
+)
+
+
 def get_current_session_id(explicit_id=None):
+    """
+    Strict session ID resolution:
+    1. Explicit --session ID
+    2. Explicit harness-injected session env var
+    3. Otherwise ALWAYS generate a brand-new isolated session ID (never guess
+       from other chats' brain/presence dirs or shared CWD hashes).
+    """
     if explicit_id:
         return explicit_id
-    if os.environ.get("SESSION_PILOT_ID"):
-        return os.environ.get("SESSION_PILOT_ID")
-    # Check presence lock in Antigravity
-    presence_dir = Path.home() / ".gemini" / "antigravity" / "presence"
-    if presence_dir.exists():
-        locks = list(presence_dir.glob("*.lock"))
-        if locks:
-            locks.sort(key=lambda f: f.stat().st_mtime, reverse=True)
-            return locks[0].stem
-    # Check Antigravity / Gemini conversation directory if available
-    gemini_brain = Path.home() / ".gemini" / "antigravity" / "brain"
-    if gemini_brain.exists():
-        dirs = [
-            d for d in gemini_brain.iterdir()
-            if d.is_dir() and not d.name.startswith(".") and (d / ".system_generated").exists()
-        ]
-        if dirs:
-            dirs.sort(key=lambda d: d.stat().st_mtime, reverse=True)
-            return dirs[0].name
-    # Fallback to CWD hash
-    cwd = os.getcwd()
-    return f"auto-{hashlib.sha256(cwd.encode()).hexdigest()[:12]}"
+    for var in SESSION_ENV_VARS:
+        val = os.environ.get(var)
+        if val and val.strip():
+            return val.strip()
+    return f"sp-{uuid.uuid4().hex[:12]}"
 
 
 def time_ago(ts):
@@ -205,16 +206,22 @@ def detect_loop(state: dict, threshold: int = 3) -> dict:
 def cmd_recall(args):
     sid = get_current_session_id(args.session)
     if not store:
-        print(f"NEW SESSION {sid}")
+        print(f"NEW SESSION {sid} (isolated)")
         return
 
     state = store.load(sid)
-    if not state or not state.get("checkpoints"):
-        print(f"NEW SESSION {sid}")
+    if not state or (not state.get("checkpoints") and not state.get("parent_session") and not state.get("context_summary")):
+        print(f"NEW SESSION {sid} (isolated)")
         return
 
     updated_str = time_ago(state.get("updated_at", time.time()))
     print(f"SESSION {sid} | {state.get('status', 'active')} | updated {updated_str}")
+    if state.get("parent_session"):
+        print(f"forked_from: {state['parent_session']}")
+    if state.get("goal"):
+        print(f"goal: {scrub_secrets(state['goal'])}")
+    if state.get("context_summary"):
+        print(f"context: {scrub_secrets(state['context_summary'])}")
     for cp in state.get("checkpoints", [])[-3:]:
         ago = time_ago(cp.get("timestamp", time.time()))
         done_scrubbed = scrub_secrets(cp.get('done', ''))
@@ -246,6 +253,7 @@ def cmd_save(args):
         style=args.style,
         global_style=args.global_style,
         ponytail_mode=args.ponytail,
+        goal=getattr(args, "goal", None),
     )
     print(f"saved {sid}")
 
@@ -477,13 +485,20 @@ def cmd_compact(args):
     original_count = len(cps)
 
     if original_count > keep:
-        state["checkpoints"] = cps[-keep:]
-        state["updated_at"] = int(time.time())
-        # Use the store's internal save mechanism
-        from json_file import _atomic_write, _session_path
-        _atomic_write(_session_path(sid, base=store.sessions_dir), state)
-        print(f"[Checkpoint Compaction] Trimmed {original_count} -> {keep} checkpoints")
-        print(f"  Note: this compacts SP's checkpoint store, not the agent's context window")
+        trimmed = cps[:-keep]
+        folded_items = []
+        existing = state.get("context_summary", "")
+        if existing:
+            folded_items.append(existing)
+        seen = set(folded_items)
+        for cp in trimmed:
+            done_txt = (cp.get("done") or "").strip()
+            if done_txt and done_txt not in seen:
+                seen.add(done_txt)
+                folded_items.append(done_txt)
+        summary = " ; ".join(folded_items)[-320:]
+        store.save(sid, checkpoints=cps[-keep:], context_summary=summary)
+        print(f"[Checkpoint Compaction] Trimmed {original_count} -> {keep} checkpoints (context preserved in summary)")
     else:
         print(f"[Checkpoint Compaction] Already compact ({original_count} <= {keep})")
 
@@ -497,7 +512,8 @@ def cmd_memory(args):
         return
 
     action = args.action
-    ns = args.namespace or "shared"
+    sid = get_current_session_id(getattr(args, "session", None))
+    ns = args.namespace or f"session:{sid}"
 
     if action == "write":
         if not args.key or args.value is None:
@@ -692,6 +708,19 @@ def cmd_registry(args):
             print(f"    {entry['summary']}")
 
 
+def cmd_fork(args):
+    """Explicitly fork/branch a new isolated session from an existing session."""
+    if not store:
+        print("[!] Store unavailable")
+        return
+    new_id = args.to or f"sp-{uuid.uuid4().hex[:12]}"
+    try:
+        forked = store.fork(args.source, new_id, title=args.title)
+        print(f"[SP Fork] {args.source} -> {forked['id']} (checkpoints={len(forked.get('checkpoints', []))})")
+    except FileNotFoundError as e:
+        print(f"[!] {e}")
+
+
 def cmd_boot(args):
     """Pre-load Mother Engine verification before other skills/tools load."""
     if not junction_engine:
@@ -741,6 +770,7 @@ def main():
     p_save.add_argument("--style", default=None)
     p_save.add_argument("--global-style", default=None)
     p_save.add_argument("--ponytail", default=None)
+    p_save.add_argument("--goal", default=None)
 
     # find
     p_find = subparsers.add_parser("find", help="Route to best skill")
@@ -784,12 +814,19 @@ def main():
     p_compact.add_argument("--session", default=None)
     p_compact.add_argument("--keep", type=int, default=5, help="Checkpoints to retain (default: 5)")
 
-    # memory (REAL: uses adapter's memory_write/memory_read)
-    p_mem = subparsers.add_parser("memory", help="Cross-agent shared memory")
+    # memory (REAL: strictly scoped to current session unless --namespace is explicitly set)
+    p_mem = subparsers.add_parser("memory", help="Session-isolated memory (or explicit namespace)")
     p_mem.add_argument("action", choices=["write", "read", "list", "sync"])
-    p_mem.add_argument("--namespace", default="shared")
+    p_mem.add_argument("--namespace", default=None)
+    p_mem.add_argument("--session", default=None)
     p_mem.add_argument("--key", default=None)
     p_mem.add_argument("value", nargs="?", default=None)
+
+    # fork / branch
+    p_fork = subparsers.add_parser("fork", aliases=["branch"], help="Fork/branch a session into a new isolated memory")
+    p_fork.add_argument("source", help="Source session ID to fork from")
+    p_fork.add_argument("--to", default=None, help="New session ID (auto-generated if omitted)")
+    p_fork.add_argument("--title", default=None, help="Optional title for forked session")
 
     # sessions
     p_sess = subparsers.add_parser("sessions", help="List or delete sessions")
@@ -854,6 +891,8 @@ def main():
         "sync-all": cmd_sync_all,
         "registry": cmd_registry,
         "boot": cmd_boot,
+        "fork": cmd_fork,
+        "branch": cmd_fork,
     }
 
     if args.command == "version":

@@ -6,6 +6,7 @@ Executes automatically when an agent session begins.
 Restores prior state and outputs it directly into the context stream.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -30,7 +31,30 @@ def main():
     except Exception:
         pass
 
-    session_id = os.environ.get("SESSION_PILOT_ID")
+    session_id = None
+    for var in (
+        "SESSION_PILOT_ID",
+        "CLAUDE_SESSION_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "OPENCODE_SESSION_ID",
+        "HERMES_SESSION_ID",
+        "CODEX_SESSION_ID",
+    ):
+        val = os.environ.get(var)
+        if val and val.strip():
+            session_id = val.strip()
+            break
+
+    if not session_id and not sys.stdin.isatty():
+        try:
+            raw = sys.stdin.read().strip()
+            if raw:
+                payload = json.loads(raw)
+                if isinstance(payload, dict) and payload.get("session_id"):
+                    session_id = str(payload["session_id"]).strip()
+        except Exception:
+            pass
+
     cmd = [sys.executable, str(SP_PY), "recall"]
     if session_id:
         cmd.extend(["--session", session_id])

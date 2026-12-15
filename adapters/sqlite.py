@@ -166,6 +166,9 @@ class SessionStore:
             "style": None,
             "global_style": None,
             "ponytail_mode": None,
+            "parent_session": None,
+            "forked_at": None,
+            "context_summary": "",
             "checkpoints": [],
             "learned_facts": [],
             "created_at": _now(),
@@ -203,6 +206,7 @@ class SessionStore:
         goal: Optional[str] = None,
         status: Optional[str] = None,
         checkpoints: Optional[List[dict]] = None,
+        context_summary: Optional[str] = None,
     ) -> dict:
         state = self.load(session_id)
         if not isinstance(state, dict):
@@ -234,6 +238,8 @@ class SessionStore:
             state["goal"] = goal
         if status is not None:
             state["status"] = status
+        if context_summary is not None:
+            state["context_summary"] = context_summary
 
         state["updated_at"] = _now()
         clean = _scrub_secrets(state)
@@ -275,6 +281,48 @@ class SessionStore:
         if isinstance(state, dict):
             return state
         return self.create(session_id, title, goal)
+
+    def fork(self, source_session_id: str, new_session_id: str, title: Optional[str] = None) -> dict:
+        """
+        Explicitly fork/branch a new isolated session from `source_session_id`.
+        """
+        src = self.load(source_session_id)
+        if not isinstance(src, dict):
+            raise FileNotFoundError(f"Source session '{source_session_id}' not found")
+
+        now = _now()
+        forked_state = _scrub_secrets({
+            "id": new_session_id,
+            "title": title or f"{src.get('title') or source_session_id} (fork)",
+            "goal": src.get("goal", ""),
+            "status": "active",
+            "style": src.get("style"),
+            "global_style": src.get("global_style"),
+            "ponytail_mode": src.get("ponytail_mode"),
+            "parent_session": source_session_id,
+            "forked_at": now,
+            "context_summary": src.get("context_summary", ""),
+            "checkpoints": [dict(cp) for cp in src.get("checkpoints", [])],
+            "learned_facts": list(src.get("learned_facts", [])),
+            "created_at": now,
+            "updated_at": now,
+        })
+        src_ns = f"session:{source_session_id}"
+        dst_ns = f"session:{new_session_id}"
+        with self._con() as con:
+            con.execute(
+                "INSERT OR REPLACE INTO sessions (id_hash, id, state_json, updated_at) VALUES (?, ?, ?, ?)",
+                (_id_hash(new_session_id), new_session_id, json.dumps(forked_state), now),
+            )
+            rows = con.execute(
+                "SELECT key, value_json FROM memory WHERE namespace = ?", (src_ns,)
+            ).fetchall()
+            for r in rows:
+                con.execute(
+                    "INSERT OR REPLACE INTO memory (namespace, key, value_json, updated_at) VALUES (?, ?, ?, ?)",
+                    (dst_ns, r["key"], r["value_json"], now),
+                )
+        return forked_state
 
     # ─── Project KV Store ──────────────────────────────────────────────
     def kv_set(self, project: str, key: str, value: Any) -> None:
