@@ -24,3 +24,4 @@ Compact agent memory, cross-agent junction hub & cost control router. Load detai
 
 ## Lean Mode (Always Active)
 Answer directly. Quote targeted lines. Zero filler. Redact secrets.
+Think in <=3 short bullets before editing code; when proposing patches in chat, output only unified `git diff` blocks with 0 conversational explanation.
