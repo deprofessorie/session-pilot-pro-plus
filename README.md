@@ -127,7 +127,8 @@ Run the exact same coding-agent loop via [`scripts/swebench_ab.py`](scripts/sweb
 
 | Dataset | Model | Instances | Baseline (Patches / Turns / Tokens / Cost) | SP++ (Patches / Turns / Tokens / Cost) | Observed Note |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **`SWE-bench_Lite`** | `gemini-flash-lite-latest` | 5 (`max_turns=10`) | 0/5 · 10.0t · 69,047 · `$0.0054` | 0/5 · 10.0t · 85,170 · `$0.0067` | Both hit 10-turn cap; SP++ tool schemas added `+23.4%` tokens |
+| **`SWE-bench_Lite` (Colab)** | `deepseek/deepseek-v4.1-flash-1214` | 5 (`max_turns=12`) | 1/5 · 12.0t · 506,379 · `$0.0823` | **3/5** · 12.0t · **408,978 (`-19.2%`)** · **`$0.0674` (`-18.1%`)** | **3x more patches** (`-19.7%` input, `-3.9%` output tokens) |
+| **`SWE-bench_Lite`** | `gemini-flash-lite-latest` | 5 (`max_turns=10`) | 0/5 · 10.0t · 69,047 · `$0.0054` | 0/5 · 10.0t · 85,170 · `$0.0067` | Pre-optimization run (legacy `sp_fact` schema overhead) |
 | **`SWE-bench_Lite`** | `meta-llama/llama-3.3-70b-instruct` | 5 (`max_turns=10`) | 2/5 · 1.2t · 9,770 · `$0.0014` | 1/5 · 1.6t · 12,642 · `$0.0018` | Short 1–2 turn runs (`-3.3%` output tokens, `+29.4%` total due to tool schemas) |
 | **`SWE-bench_Verified`** | `meta-llama/llama-3.3-70b-instruct` | 2/5 completed* | `astropy-13033`: 4t · 9,405 tok | `astropy-13033`: **2t · 3,680 tok (`-60.9%`)** | Stopped at instance 3/5 by OpenRouter `HTTP 402` credit limit |
 | **`SWE-bench_Verified`** | `gemini-flash-lite-latest` | 4/5 completed* | 4/4 hit 10t | 4/4 hit 10t | Stopped at instance 5/5 by Gemini `HTTP 429` (500 RPD free-tier limit) |
