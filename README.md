@@ -10,11 +10,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10+-green.svg)](https://www.python.org/)
 [![CI: Automated](https://img.shields.io/badge/CI-Automated%20(Ubuntu%20%2B%20Windows)-blue.svg)](.github/workflows/ci.yml)
-[![Tests: 37/37 Passed](https://img.shields.io/badge/Tests-37%2F37%20Passed-brightgreen.svg)](scripts/verify.py)
+[![Tests: 46/46 Passed](https://img.shields.io/badge/Tests-46%2F46%20Passed-brightgreen.svg)](scripts/verify.py)
 [![Reliability Audit: 30/30](https://img.shields.io/badge/Stress%20Audit-30%2F30%20Passed-brightgreen.svg)](tests/stress_audit.py)
 [![SWE-bench Lite Pilot: -26.1% Tokens](https://img.shields.io/badge/SWE--bench%20Lite%20Pilot--26.1%25%20Tokens-0ea5e9.svg)](BENCHMARKS.md)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20(Pure%20Stdlib)-orange.svg)](adapters/)
-[![Release: v3.0.1](https://img.shields.io/badge/Release-v3.0.1-purple.svg)](https://github.com/deprofessorie/session-pilot-pro-plus)
+[![Release: v3.1.0](https://img.shields.io/badge/Release-v3.1.0-purple.svg)](https://github.com/deprofessorie/session-pilot-pro-plus)
 
 </div>
 
@@ -26,7 +26,8 @@ Every time a coding agent restarts, compacts, or switches tasks, it burns thousa
 - **1-Turn Context Resume (`sp.py recall`):** Restores `done` / `next` checkpoints and project facts instantly—no re-scanning `git log` or directory trees.
 - **Measured Real-World Savings:** Cut **-26.1% total tokens (-26.7% API cost)** in our live `SWE-bench_Lite` Gemini Flash-Lite A/B pilot and up to **-67.5%** in 15-turn modeled workflows ([see benchmarks](BENCHMARKS.md)).
 - **Zero Dependencies & Zero Extra LLM Bills:** Pure Python 3.10+ stdlib (`json_file` at **1,502 ops/sec** or `sqlite` WAL)—never spawns expensive judge/proposer LLM calls.
-- **Drop-In Everywhere:** Works in **Claude Code**, **Antigravity / Gemini CLI**, **OpenCode**, **Codex CLI**, and even web chats (**ChatGPT**, **Claude.ai**).
+- **Drop-In Everywhere:** Works in **Claude Code**, **Antigravity / Gemini CLI**, **OpenCode**, **Hermes**, **Copilot / Codex / Cursor**, and even web chats (**ChatGPT**, **Claude.ai**).
+- **Mother Engine Cross-Agent Junctions & Memory Registry:** Install a skill, agent, plugin, or tool once in the canonical hub (`~/.claude/`) and—upon your `[y/N]` confirmation—automatically link it via directory junctions (`mklink /J` / symlinks) across every installed agent on your system, while keeping a compact `<30`-token index in memory for O(1) cross-agent discovery.
 
 Session Pilot Pro Plus combines **offline task-state persistence, repository facts harvesting, and senior-dev prompt discipline** in a single portable package.
 
@@ -45,6 +46,9 @@ To maintain absolute transparency, capabilities in Session Pilot Pro Plus are cl
 | **CWE-22 & Secret Sanitization** | **●** | Path hashing + regex redaction | Redacts JWTs, AWS keys, GitHub tokens; prevents directory escapes |
 | **Repetition Loop Detection** | **●** | Checkpoint hash cycle detector | Hashes `done` actions; flags 3+ consecutive identical steps with 0 API calls |
 | **Repo Facts Auto-Harvesting** | **●** | Post-turn command regex hook | Extracts `build_cmd`, `test_cmd`, `pkg_manager` from terminal executions |
+| **Cross-Agent Junction Sync** | **●** | `scripts/junction_engine.py` | Scans installed agents, prompts `[y/N]`, creates junctions from canonical hub |
+| **Memory Asset Registry** | **●** | Compact JSON index (`<30` tok/entry) | O(1) skill/plugin/tool lookup across agents without scanning duplicate junctions |
+| **Pre-Load Mother Engine Boot** | **●** | `sp.py boot --quiet` / `session_start.py` | Verifies cross-agent junctions & hooks before other skills/tools load |
 | **Store Compaction** | **●** | Store checkpoint pruning | Trims checkpoint history array in the store (`sp.py compact`) |
 | **Minimal-Diff Discipline (Ponytail)** | **◐** | Prompt instruction | Directs model to output minimal diffs, YAGNI, and transparency notes |
 | **Caveman Dense Dialect** | **◐** | Prompt instruction | Strips conversational filler for token savings (inspired by Caveman) |
@@ -73,11 +77,12 @@ Copy `SKILL.md` into your harness skills directory:
 - Gemini / Antigravity: `~/.gemini/config/skills/session-pilot-pro-plus/SKILL.md`
 - OpenCode: `~/.config/opencode/skills/session-pilot-pro-plus/SKILL.md`
 
-### Option B: Automatic Lifecycle Hooks (Claude Code Native)
-To enable automatic `recall` on session start, safe non-destructive state flush on stop, and automatic test/build fact harvesting on Bash commands in Claude Code:
+### Option B: Mother Engine Auto-Integration (All Installed Agents)
+Install once and let the Mother Engine scan your system, prompt `[y/N]` to junction `session-pilot-pro-plus` across all detected agents (Claude Code, Antigravity/Gemini, OpenCode, Hermes, etc.), and configure pre-load boot rules & hooks:
 ```bash
 python hooks/install_hooks.py
 ```
+Pass `--yes` to auto-confirm junction propagation non-interactively.
 
 ---
 
@@ -96,6 +101,13 @@ python scripts/sp.py fact list
 python scripts/sp.py memory write --namespace team --key api_url "https://api.internal"
 python scripts/sp.py memory read --namespace team --key api_url
 
+# Mother Engine & Cross-Agent Junctions
+python scripts/sp.py agents
+python scripts/sp.py boot [--fix] [--quiet]
+python scripts/sp.py sync <name_or_path> [--kind skill|agent|plugin|tool] [--yes|--no]
+python scripts/sp.py sync-all [--kind skill|agent|plugin|tool] [--yes|--no]
+python scripts/sp.py registry [list|prune]
+
 # Execution Controls
 python scripts/sp.py loop-guard [--threshold 3]
 python scripts/sp.py compact [--keep 5]
@@ -111,7 +123,7 @@ python scripts/sp.py find "react frontend router"
 Session Pilot Pro Plus includes two automated test suites with 0 external dependencies:
 
 ```bash
-# 1. Feature verification suite (37 tests across both adapters)
+# 1. Feature verification suite (46 tests across adapters + Mother Engine)
 python scripts/verify.py --adapter json_file
 python scripts/verify.py --adapter sqlite
 
