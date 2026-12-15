@@ -57,6 +57,10 @@ python scripts/swebench_ab.py \
 ```
 
 ### Running on Google Colab
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/deprofessorie/session-pilot-pro-plus/blob/master/notebooks/swebench_colab.ipynb)
+
+Use the ready-to-run notebook [`notebooks/swebench_colab.ipynb`](notebooks/swebench_colab.ipynb), or run manually:
 1. Add `GEMINI_API_KEY` in Colab **Secrets** (left sidebar) and enable **Notebook access**.
 2. Clone this repo (`git clone https://github.com/deprofessorie/session-pilot-pro-plus.git /content/sp_plus`) and run:
    ```python
