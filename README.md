@@ -10,9 +10,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10+-green.svg)](https://www.python.org/)
 [![CI: Automated](https://img.shields.io/badge/CI-Automated%20(Ubuntu%20%2B%20Windows)-blue.svg)](.github/workflows/ci.yml)
-[![Tests: 46/46 Passed](https://img.shields.io/badge/Tests-46%2F46%20Passed-brightgreen.svg)](scripts/verify.py)
+[![Tests: 53/53 Passed](https://img.shields.io/badge/Tests-53%2F53%20Passed-brightgreen.svg)](scripts/verify.py)
 [![Reliability Audit: 30/30](https://img.shields.io/badge/Stress%20Audit-30%2F30%20Passed-brightgreen.svg)](tests/stress_audit.py)
-[![SWE-bench Lite Pilot: -26.1% Tokens](https://img.shields.io/badge/SWE--bench%20Lite%20Pilot--26.1%25%20Tokens-0ea5e9.svg)](BENCHMARKS.md)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/deprofessorie/session-pilot-pro-plus/blob/master/notebooks/swebench_colab.ipynb)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20(Pure%20Stdlib)-orange.svg)](adapters/)
 [![Release: v3.1.0](https://img.shields.io/badge/Release-v3.1.0-purple.svg)](https://github.com/deprofessorie/session-pilot-pro-plus)
 
@@ -23,11 +23,11 @@
 ### Why Developers Switch to Session Pilot Pro Plus
 Every time a coding agent restarts, compacts, or switches tasks, it burns thousands of tokens re-reading files, re-discovering `test`/`build` commands, and writing verbose diffs. **Session Pilot Pro Plus** fixes that in **under 180 base tokens**:
 
-- **1-Turn Context Resume (`sp.py recall`):** Restores `done` / `next` checkpoints and project facts instantly—no re-scanning `git log` or directory trees.
-- **Measured Real-World Savings:** Cut **-26.1% total tokens (-26.7% API cost)** in our live `SWE-bench_Lite` Gemini Flash-Lite A/B pilot and up to **-67.5%** in 15-turn modeled workflows ([see benchmarks](BENCHMARKS.md)).
-- **Zero Dependencies & Zero Extra LLM Bills:** Pure Python 3.10+ stdlib (`json_file` at **1,502 ops/sec** or `sqlite` WAL)—never spawns expensive judge/proposer LLM calls.
-- **Drop-In Everywhere:** Works in **Claude Code**, **Antigravity / Gemini CLI**, **OpenCode**, **Hermes**, **Copilot / Codex / Cursor**, and even web chats (**ChatGPT**, **Claude.ai**).
-- **Mother Engine Cross-Agent Junctions & Memory Registry:** Install a skill, agent, plugin, or tool once in the canonical hub (`~/.claude/`) and—upon your `[y/N]` confirmation—automatically link it via directory junctions (`mklink /J` / symlinks) across every installed agent on your system, while keeping a compact `<30`-token index in memory for O(1) cross-agent discovery.
+- **1-Turn Context Resume (`sp.py recall`):** Restores `done` / `next` checkpoints, `goal`, and compacted `context_summary` without re-scanning `git log` or directory trees.
+- **Strict Per-Session Isolation + Explicit Fork/Branch:** Every new chat/session starts with a brand-new isolated `sp-<uuid>` memory and `session:<sid>` namespace—never bleeding memories across chats unless you explicitly run `sp.py fork <source_id>` (alias `branch`).
+- **Zero Dependencies & Zero Extra LLM Bills:** Pure Python 3.10+ stdlib (`json_file` and `sqlite` WAL)—never spawns auxiliary judge/proposer LLM calls.
+- **Drop-In Everywhere:** Works in **Claude Code**, **Antigravity / Gemini CLI**, **OpenCode**, **Hermes**, **Copilot / Codex / Cursor**, and web chats (**ChatGPT**, **Claude.ai**).
+- **Mother Engine Cross-Agent Junctions & Memory Registry:** Install a skill, agent, plugin, or tool once in the canonical hub (`~/.claude/`) and—upon your `[y/N]` confirmation—link it via directory junctions (`mklink /J` / symlinks) across every installed agent on your system, while keeping a compact `<30`-token index in memory for O(1) discovery.
 
 Session Pilot Pro Plus combines **offline task-state persistence, repository facts harvesting, and senior-dev prompt discipline** in a single portable package.
 
@@ -41,8 +41,9 @@ To maintain absolute transparency, capabilities in Session Pilot Pro Plus are cl
 
 | Capability | Status | Mechanism | Details |
 |---|:---:|---|---|
-| **Task-State Checkpointing (done/next)** | **●** | Python stdlib (JSON / SQLite WAL) | Stores FIFO sliding window of 20 checkpoints with secret scrubbing |
-| **Cross-Agent Shared Memory** | **●** | Isolated namespace files / SQLite | Synchronizes variables across subagents and independent sessions |
+| **Task-State Checkpointing (done/next)** | **●** | Python stdlib (JSON / SQLite WAL) | Strict per-session isolation (`sp-<uuid>`) + FIFO 20-checkpoint window + secret scrubbing |
+| **Explicit Session Fork / Branch** | **●** | `sp.py fork` / `SessionStore.fork()` | Clones checkpoints, `goal`, `context_summary`, and session memory without mutating source |
+| **Per-Session Isolated Memory** | **●** | `session:<sid>` namespace files / SQLite | Prevents cross-chat memory bleeding unless explicitly forked or `--namespace` specified |
 | **CWE-22 & Secret Sanitization** | **●** | Path hashing + regex redaction | Redacts JWTs, AWS keys, GitHub tokens; prevents directory escapes |
 | **Repetition Loop Detection** | **●** | Checkpoint hash cycle detector | Hashes `done` actions; flags 3+ consecutive identical steps with 0 API calls |
 | **Repo Facts Auto-Harvesting** | **●** | Post-turn command regex hook | Extracts `build_cmd`, `test_cmd`, `pkg_manager` from terminal executions |
@@ -89,17 +90,18 @@ Pass `--yes` to auto-confirm junction propagation non-interactively.
 ## 4. CLI Quick Reference (`scripts/sp.py`)
 
 ```bash
-# Session lifecycle
+# Session lifecycle (strictly isolated per session unless forked)
 python scripts/sp.py recall [--session <id>]
-python scripts/sp.py save --done "implemented auth" --next "write unit tests"
+python scripts/sp.py save --done "implemented auth" --next "write unit tests" [--goal "Auth v1"]
+python scripts/sp.py fork <source_session_id> [--to <new_id>] [--title "Branch B"]
 python scripts/sp.py mark-done [--session <id>]
 python scripts/sp.py sessions list
 
-# Memory & Facts
+# Memory & Facts (defaults to session:<sid> namespace)
 python scripts/sp.py fact set build_cmd "pnpm run build"
 python scripts/sp.py fact list
-python scripts/sp.py memory write --namespace team --key api_url "https://api.internal"
-python scripts/sp.py memory read --namespace team --key api_url
+python scripts/sp.py memory write --key api_url "https://api.internal"
+python scripts/sp.py memory read --key api_url
 
 # Mother Engine & Cross-Agent Junctions
 python scripts/sp.py agents
@@ -118,12 +120,24 @@ python scripts/sp.py find "react frontend router"
 
 ---
 
-## 5. Verification & Test Suite
+## 5. Verified Benchmarks & Test Suites
 
-Session Pilot Pro Plus includes two automated test suites with 0 external dependencies:
+### A. SWE-bench Live A/B Runs (Reproducible in Colab or Locally)
+Run the exact same coding-agent loop via [`scripts/swebench_ab.py`](scripts/swebench_ab.py) or [Google Colab (`notebooks/swebench_colab.ipynb`)](https://colab.research.google.com/github/deprofessorie/session-pilot-pro-plus/blob/master/notebooks/swebench_colab.ipynb):
+
+| Dataset | Model | Instances | Baseline (Patches / Turns / Tokens / Cost) | SP++ (Patches / Turns / Tokens / Cost) | Observed Note |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **`SWE-bench_Lite`** | `gemini-flash-lite-latest` | 5 (`max_turns=10`) | 0/5 · 10.0t · 69,047 · `$0.0054` | 0/5 · 10.0t · 85,170 · `$0.0067` | Both hit 10-turn cap; SP++ tool schemas added `+23.4%` tokens |
+| **`SWE-bench_Lite`** | `meta-llama/llama-3.3-70b-instruct` | 5 (`max_turns=10`) | 2/5 · 1.2t · 9,770 · `$0.0014` | 1/5 · 1.6t · 12,642 · `$0.0018` | Short 1–2 turn runs (`-3.3%` output tokens, `+29.4%` total due to tool schemas) |
+| **`SWE-bench_Verified`** | `meta-llama/llama-3.3-70b-instruct` | 2/5 completed* | `astropy-13033`: 4t · 9,405 tok | `astropy-13033`: **2t · 3,680 tok (`-60.9%`)** | Stopped at instance 3/5 by OpenRouter `HTTP 402` credit limit |
+| **`SWE-bench_Verified`** | `gemini-flash-lite-latest` | 4/5 completed* | 4/4 hit 10t | 4/4 hit 10t | Stopped at instance 5/5 by Gemini `HTTP 429` (500 RPD free-tier limit) |
+
+> **Honest Interpretation:** On short 1–2 turn tasks or runs capped before completion, `sp_fact`/`sp_checkpoint` tool schemas add ~150–300 input tokens per turn. On multi-turn debugging/resumption workflows (e.g., `astropy-13033` above at **-60.9% tokens**, and the 15-turn modeled trajectory in `eval_ab.py` at **-67.95% tokens**), SP++ eliminates repeated discovery and cuts total spend.
+
+### B. Automated Verification & Local Suites (0 External Dependencies)
 
 ```bash
-# 1. Feature verification suite (46 tests across adapters + Mother Engine)
+# 1. Feature & Mother Engine verification suite (53/53 passed on both adapters)
 python scripts/verify.py --adapter json_file
 python scripts/verify.py --adapter sqlite
 
