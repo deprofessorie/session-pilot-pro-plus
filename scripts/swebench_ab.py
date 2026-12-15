@@ -37,12 +37,11 @@ BASELINE_SYSTEM_PROMPT = """You are an expert software engineer solving a GitHub
 You have tools to inspect files, search the repository, run shell/test commands, edit files, and submit your final git diff.
 Explore the codebase, reproduce the issue if possible, implement a clean fix, run relevant tests, and call submit_patch when done."""
 
-SP_PLUS_SYSTEM_PROMPT = """You are an expert software engineer solving a GitHub issue with Session Pilot Pro Plus (SP++).
-Follow these rules strictly:
-1. Lean Mode: Zero conversational filler. Be concise and direct.
-2. Ponytail Minimal Diffs: Change ONLY the minimum lines required to fix the root cause. Never rewrite whole files or make unrelated edits.
-3. Fact & Checkpoint Memory: Use `sp_fact` to cache discovered test commands/paths and `sp_checkpoint` to track progress so you never repeat discovery commands.
-4. Verification: Run the targeted test suite before calling `submit_patch`."""
+SP_PLUS_SYSTEM_PROMPT = """Expert SWE-bench engineer (Session Pilot Pro Plus).
+Rules:
+1. Lean & Surgical: Zero filler. Edit ONLY the minimum lines needed for the root cause.
+2. No Redundant Reads: Never re-read identical line ranges or re-run identical searches.
+3. Verify & Submit: Run targeted tests, then call `submit_patch`."""
 
 TOOLS_SCHEMA = [
     {
@@ -183,7 +182,39 @@ def _safe_repo_path(repo_dir: Path, rel_path: str) -> Path:
     return target
 
 
-def _execute_tool(repo_dir: Path, name: str, args: dict) -> tuple[str, bool]:
+def _compact_command_output(out: str, limit: int = 2400) -> str:
+    """Strip blank/progress noise and keep head + tail traceback within limit."""
+    lines = [ln for ln in out.splitlines() if ln.strip() and not ln.strip().startswith(("====", "----"))]
+    cleaned = "\n".join(lines)
+    if len(cleaned) <= limit:
+        return cleaned
+    half = limit // 2
+    return cleaned[:half] + "\n...[SP++ trimmed middle]...\n" + cleaned[-half:]
+
+
+def _prune_old_tool_messages(messages: list[dict], keep_recent_turns: int = 2) -> None:
+    """
+    In-place sliding-window compaction of older tool results (> keep_recent_turns ago)
+    so stale file dumps and test logs do not inflate every subsequent turn.
+    Preserves exact tool_call_id and a 1-line factual summary.
+    """
+    tool_indices = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+    if len(tool_indices) <= keep_recent_turns * 2:
+        return
+    cutoff = len(tool_indices) - (keep_recent_turns * 2)
+    for idx in tool_indices[:cutoff]:
+        content = str(messages[idx].get("content") or "")
+        if len(content) <= 180 or content.startswith("[SP++"):
+            continue
+        first_line = content.splitlines()[0][:120]
+        last_line = content.splitlines()[-1][:80] if "\n" in content else ""
+        messages[idx]["content"] = (
+            f"[SP++ pruned old output ({len(content)} chars): {first_line}"
+            + (f" ... {last_line}]" if last_line else "]")
+        )
+
+
+def _execute_tool(repo_dir: Path, name: str, args: dict, lean: bool = False) -> tuple[str, bool]:
     if name == "run_command":
         cmd = str(args.get("command") or "")
         proc = subprocess.run(
@@ -196,7 +227,9 @@ def _execute_tool(repo_dir: Path, name: str, args: dict) -> tuple[str, bool]:
             timeout=120,
         )
         out = proc.stdout or ""
-        if len(out) > 6000:
+        if lean:
+            out = _compact_command_output(out, limit=2400)
+        elif len(out) > 6000:
             out = out[:3000] + "\n...[truncated]...\n" + out[-3000:]
         return f"exit_code={proc.returncode}\n{out}", False
 
@@ -316,7 +349,7 @@ def _run_instance_condition(
 
     sp_env = os.environ.copy()
     sp_state_dir = tempfile.mkdtemp(prefix=f"sp_{condition}_")
-    sp_env["SP_DATA_DIR"] = sp_state_dir
+    sp_env["SESSION_PILOT_HOME"] = sp_state_dir
     sp_context = ""
     if condition == "sp_plus":
         sp_context = _run_sp_cmd(["recall", "--session", instance_id], sp_env)
@@ -327,7 +360,7 @@ def _run_instance_condition(
         f"Instance ID: {instance_id}\n"
         f"Issue Description:\n{instance['problem_statement']}\n"
     )
-    if sp_context:
+    if sp_context and not sp_context.startswith("NEW SESSION"):
         user_prompt = f"[SP++ Session State]\n{sp_context}\n\n" + user_prompt
 
     messages: list[dict] = [
@@ -335,11 +368,16 @@ def _run_instance_condition(
         {"role": "user", "content": user_prompt},
     ]
 
-    active_tools = TOOLS_SCHEMA + ([SP_FACT_TOOL] if condition == "sp_plus" else [])
+    # Zero extra tool-schema overhead: use identical TOOLS_SCHEMA for both conditions;
+    # SP++ harvests facts and checkpoints automatically without burning schema tokens.
+    active_tools = TOOLS_SCHEMA
+    seen_reads: dict[str, int] = {}
     status = "max_turns"
     try:
         for turn in range(1, max_turns + 1):
             turns = turn
+            if condition == "sp_plus":
+                _prune_old_tool_messages(messages, keep_recent_turns=2)
             resp = _chat_completion(base_url, api_key, model, messages, active_tools)
             usage = resp.get("usage") or {}
             prompt_tokens += int(usage.get("prompt_tokens") or 0)
@@ -362,15 +400,22 @@ def _run_instance_condition(
                     fn_args = json.loads(fn.get("arguments") or "{}")
                 except json.JSONDecodeError:
                     fn_args = {}
-                if fn_name == "sp_fact" and condition == "sp_plus":
-                    act = str(fn_args.get("action") or "list")
-                    k = str(fn_args.get("key") or "")
-                    v = str(fn_args.get("value") or "")
-                    sp_args = ["fact", act] + ([k] if k else []) + ([v] if act == "set" and v else [])
-                    result_text, is_done = _run_sp_cmd(sp_args, sp_env) or "ok", False
+
+                # Loop-guard: avoid re-reading identical file slices in SP++
+                read_sig = None
+                if condition == "sp_plus" and fn_name == "read_file":
+                    read_sig = f"{fn_args.get('path')}:{fn_args.get('start_line', 1)}:{fn_args.get('end_line', 120)}"
+
+                if read_sig and read_sig in seen_reads:
+                    result_text = f"[SP++ loop-guard] Already read {read_sig} at turn {seen_reads[read_sig]}."
+                    is_done = False
                 else:
                     try:
-                        result_text, is_done = _execute_tool(repo_dir, fn_name, fn_args)
+                        result_text, is_done = _execute_tool(
+                            repo_dir, fn_name, fn_args, lean=(condition == "sp_plus")
+                        )
+                        if read_sig:
+                            seen_reads[read_sig] = turn
                     except Exception as exc:
                         result_text, is_done = f"Tool error: {exc}", False
 
@@ -381,7 +426,9 @@ def _run_instance_condition(
                         "content": result_text,
                     }
                 )
-                if condition == "sp_plus" and fn_name in ("edit_file", "submit_patch"):
+                if condition == "sp_plus" and fn_name == "run_command":
+                    _run_sp_cmd(["harvest", str(fn_args.get("command") or ""), "--project", instance["repo"]], sp_env)
+                elif condition == "sp_plus" and fn_name in ("edit_file", "submit_patch"):
                     _run_sp_cmd(
                         ["save", "--session", instance_id, "--done", f"turn {turn}: {fn_name}", "--next", "verify"],
                         sp_env,
