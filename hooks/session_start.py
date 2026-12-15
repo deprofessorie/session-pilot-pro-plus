@@ -65,6 +65,16 @@ def main():
             sys.stdout.write(proc.stdout)
         if proc.stderr:
             sys.stderr.write(proc.stderr)
+        # Lazy-load: refresh compact asset index in background (0ms delay, 0 context tokens)
+        try:
+            subprocess.run(
+                [sys.executable, str(SP_PY), "index", "--bg", "--quiet"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+        except Exception:
+            pass
         sys.exit(proc.returncode)
     except Exception as e:
         sys.stderr.write(f"[SP Hook Error] Failed to run session_start: {e}\n")

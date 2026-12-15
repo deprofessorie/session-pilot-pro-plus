@@ -751,6 +751,32 @@ def cmd_boot(args):
     print(f"  In memory index: {res['in_memory']}")
 
 
+def cmd_index(args):
+    """Refresh compact asset index (optionally detached in the background)."""
+    if not junction_engine:
+        print("[!] junction_engine unavailable")
+        return
+    if args.bg:
+        import subprocess
+        kwargs = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "stdin": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        else:
+            kwargs["start_new_session"] = True
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "index", "--quiet"], **kwargs)
+        if not args.quiet:
+            print("[SP Index] Background indexing started")
+        return
+
+    res = junction_engine.rebuild_asset_index(store=store)
+    if not args.quiet:
+        print(f"[SP Index] Indexed {res['indexed']} unique assets across {res['agents']} agents")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=f"Session Pilot Pro Plus CLI v{VERSION}",
@@ -868,6 +894,11 @@ def main():
     p_boot.add_argument("--yes", "-y", action="store_true", help="Auto-confirm repairs")
     p_boot.add_argument("--quiet", action="store_true", help="Print only if unhealthy")
 
+    # index
+    p_idx = subparsers.add_parser("index", aliases=["reindex"], help="Refresh compact background asset index")
+    p_idx.add_argument("--bg", action="store_true", help="Run detached in background")
+    p_idx.add_argument("--quiet", action="store_true", help="Suppress output")
+
     # version
     subparsers.add_parser("version", help="Print version")
 
@@ -891,6 +922,8 @@ def main():
         "sync-all": cmd_sync_all,
         "registry": cmd_registry,
         "boot": cmd_boot,
+        "index": cmd_index,
+        "reindex": cmd_index,
         "fork": cmd_fork,
         "branch": cmd_fork,
     }

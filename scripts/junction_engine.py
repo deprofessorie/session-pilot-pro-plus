@@ -403,6 +403,51 @@ def prune_registry(store=None) -> int:
     return len(stale)
 
 
+def rebuild_asset_index(home: Optional[Path] = None, store=None) -> Dict[str, Any]:
+    """
+    Scan all installed agents' skill/agent/plugin/tool directories, deduplicate
+    by resolved canonical realpath, and atomically refresh the compact memory
+    index so on-demand `SP find` resolves in O(1) without loading everything
+    into session context at startup.
+    """
+    agents = discover_installed_agents(home=home)
+    by_realpath: Dict[str, Dict[str, Any]] = {}
+
+    for ag in agents:
+        ag_id = ag["id"]
+        for kind, subdir_str in ag["subdirs"].items():
+            base = Path(subdir_str)
+            if not base.exists() or not base.is_dir():
+                continue
+            for item in base.iterdir():
+                if not item.is_dir() or item.name.startswith("."):
+                    continue
+                try:
+                    real = os.path.realpath(str(item)).lower()
+                except OSError:
+                    continue
+                if real not in by_realpath:
+                    by_realpath[real] = {
+                        "name": item.name,
+                        "kind": kind,
+                        "canonical": os.path.realpath(str(item)),
+                        "summary": extract_compact_summary(item),
+                        "agents": [ag_id],
+                        "updated_at": int(time.time()),
+                    }
+                else:
+                    if ag_id not in by_realpath[real]["agents"]:
+                        by_realpath[real]["agents"].append(ag_id)
+
+    reg = {"version": 1, "assets": {}}
+    for entry in by_realpath.values():
+        entry["agents"] = sorted(set(entry["agents"]))
+        reg["assets"][f"{entry['kind']}:{entry['name']}"] = entry
+
+    save_registry(reg, store)
+    return {"indexed": len(reg["assets"]), "agents": len(agents)}
+
+
 # ─── Propagation & User Choice Prompt ─────────────────────────────────────
 
 def prompt_propagate(

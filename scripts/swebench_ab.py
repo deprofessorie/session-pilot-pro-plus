@@ -39,9 +39,10 @@ Explore the codebase, reproduce the issue if possible, implement a clean fix, ru
 
 SP_PLUS_SYSTEM_PROMPT = """Expert SWE-bench engineer (Session Pilot Pro Plus).
 Rules:
-1. Lean & Surgical: Zero filler. Edit ONLY the minimum lines needed for the root cause.
-2. No Redundant Reads: Never re-read identical line ranges or re-run identical searches.
-3. Verify & Submit: Run targeted tests, then call `submit_patch`."""
+1. Zero Preamble & CoT Pruning: Emit tool calls with 0 preamble text; before `edit_file`, reason in at most 3 short bullet points.
+2. Lean & Surgical: Edit ONLY minimum lines for the root cause. Keep `submit_patch(summary)` under 15 words.
+3. No Redundant Reads: Never re-read identical slices or re-run identical searches.
+4. Verify & Submit: Run targeted tests, then call `submit_patch`."""
 
 TOOLS_SCHEMA = [
     {
@@ -238,7 +239,9 @@ def _execute_tool(repo_dir: Path, name: str, args: dict, lean: bool = False) -> 
         if not fpath.is_file():
             return f"Error: file not found: {args.get('path')}", False
         start = max(1, int(args.get("start_line") or 1))
-        end = max(start, int(args.get("end_line") or start + 120))
+        max_window = 60 if lean else 120
+        req_end = int(args.get("end_line") or (start + max_window))
+        end = min(max(start, req_end), start + max_window)
         lines = fpath.read_text(encoding="utf-8", errors="replace").splitlines()
         sliced = [f"{i}: {lines[i - 1]}" for i in range(start, min(end, len(lines)) + 1)]
         return "\n".join(sliced), False
@@ -259,6 +262,8 @@ def _execute_tool(repo_dir: Path, name: str, args: dict, lean: bool = False) -> 
         sub = _safe_repo_path(repo_dir, str(args.get("subpath") or "."))
         pat = re.compile(str(args.get("pattern") or ""), re.IGNORECASE)
         hits: list[str] = []
+        max_hits = 20 if lean else 40
+        max_line_len = 120 if lean else 160
         files = [sub] if sub.is_file() else sorted(sub.rglob("*"))
         for f in files:
             if not f.is_file() or ".git" in f.parts or f.stat().st_size > 512_000:
@@ -266,8 +271,8 @@ def _execute_tool(repo_dir: Path, name: str, args: dict, lean: bool = False) -> 
             try:
                 for idx, line in enumerate(f.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
                     if pat.search(line):
-                        hits.append(f"{f.relative_to(repo_dir)}:{idx}: {line[:160]}")
-                        if len(hits) >= 40:
+                        hits.append(f"{f.relative_to(repo_dir)}:{idx}: {line[:max_line_len]}")
+                        if len(hits) >= max_hits:
                             return "\n".join(hits), False
             except OSError:
                 continue
