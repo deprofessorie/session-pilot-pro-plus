@@ -49,7 +49,12 @@ try:
 except Exception:
     store = None
 
-VERSION = "3.0.1"
+VERSION = "3.1.0"
+
+try:
+    import junction_engine
+except ImportError:
+    junction_engine = None
 
 SECRET_PATTERNS = [
     (re.compile(r'ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'), '[REDACTED_JWT]'),
@@ -246,20 +251,49 @@ def cmd_save(args):
 
 
 def cmd_find(args):
-    keywords = [w.lower() for w in args.keywords.split()]
-    search_dirs = [
-        Path.home() / ".config" / "opencode" / "skills",
-        Path.home() / ".claude" / "skills",
-        Path.home() / ".gemini" / "config" / "skills",
-    ]
+    keywords = [w.lower() for w in args.keywords.split() if w.strip()]
+
+    # 1. Fast O(1) memory registry lookup first (minimum token consumption)
+    if junction_engine is not None:
+        mem_hits = junction_engine.query_asset_memory(args.keywords, store=store, limit=args.k)
+        if mem_hits:
+            match_level = "strong" if mem_hits[0][0] >= 2 else "weak"
+            reg_total = len(junction_engine.load_registry(store).get("assets", {}))
+            print(f"match: {match_level} | source=memory({reg_total}) | terms: {' '.join(keywords)}")
+            for i, (score, cov, entry) in enumerate(mem_hits, 1):
+                agents_str = ",".join(entry.get("agents", []))
+                print(f"{i}. {entry['name']} [{entry.get('kind', 'skill')}] score={score} cov={cov}% agents=[{agents_str}]")
+                if entry.get("summary"):
+                    print(f"   {entry['summary'][:120]}")
+                print(f"   {entry['canonical']}")
+            return
+
+    # 2. Filesystem fallback across all detected agents, deduplicated by canonical realpath
+    if junction_engine is not None:
+        search_dirs = [
+            Path(ag["subdirs"]["skill"])
+            for ag in junction_engine.discover_installed_agents(kind="skill")
+        ]
+    else:
+        search_dirs = [
+            Path.home() / ".config" / "opencode" / "skills",
+            Path.home() / ".claude" / "skills",
+            Path.home() / ".gemini" / "config" / "skills",
+            Path.home() / ".hermes" / "skills",
+        ]
 
     discovered = []
+    seen_realpaths = set()
     for base in search_dirs:
         if not base.exists():
             continue
         for p in base.iterdir():
             if not p.is_dir():
                 continue
+            real_p = os.path.realpath(str(p)).lower()
+            if real_p in seen_realpaths:
+                continue
+            seen_realpaths.add(real_p)
             sk_file = p / "SKILL.md"
             if not sk_file.exists():
                 continue
@@ -557,6 +591,137 @@ def cmd_sessions(args):
         print(f"[sessions delete] {args.target} -> {'deleted' if ok else 'not found'}")
 
 
+def cmd_agents(args):
+    """Scan and list all installed AI agents/harnesses on the system."""
+    if not junction_engine:
+        print("[!] junction_engine unavailable")
+        return
+    agents = junction_engine.discover_installed_agents()
+    canon = junction_engine.get_canonical_root()
+    print(f"[Mother Engine] canonical_hub={canon}")
+    print(f"[Detected Agents ({len(agents)})]:")
+    for ag in agents:
+        kinds = ", ".join(ag["subdirs"].keys())
+        print(f"  - {ag['id']:<15} ({ag['label']}) -> {ag['root']} [{kinds}]")
+
+
+def cmd_sync(args):
+    """Sync a skill/agent/plugin/tool to canonical hub and optionally junction to all agents."""
+    if not junction_engine:
+        print("[!] junction_engine unavailable")
+        return
+    yes_flag = True if args.yes else (False if args.no else None)
+    try:
+        res = junction_engine.sync_asset(
+            args.target,
+            kind=args.kind,
+            yes=yes_flag,
+            force=args.force,
+            dry_run=args.dry_run,
+            store=store,
+        )
+    except FileNotFoundError as e:
+        print(f"[!] {e}")
+        return
+
+    print(f"[SP Sync] {res['name']} ({res['kind']}) -> canonical: {res['canonical']}")
+    print(f"  Propagate to all agents: {'YES' if res['approved'] else 'NO'}")
+    for ag_id, status in res["results"].items():
+        print(f"  - {ag_id:<15}: {status}")
+
+
+def cmd_sync_all(args):
+    """Scan canonical hub and propagate all assets of a given kind to installed agents."""
+    if not junction_engine:
+        print("[!] junction_engine unavailable")
+        return
+    canon_sub = junction_engine.get_canonical_root() / junction_engine.KIND_TO_SUBDIR[args.kind]
+    if not canon_sub.exists():
+        print(f"[!] Canonical directory not found: {canon_sub}")
+        return
+
+    items = [p for p in sorted(canon_sub.iterdir()) if p.is_dir()]
+    if not items:
+        print(f"[SP Sync-All] No {args.kind} items in {canon_sub}")
+        return
+
+    agents = junction_engine.discover_installed_agents(kind=args.kind)
+    yes_flag = True if args.yes else (False if args.no else None)
+    approved = junction_engine.prompt_propagate(
+        f"{len(items)} {args.kind}(s)",
+        args.kind,
+        [ag["id"] for ag in agents],
+        yes=yes_flag,
+    )
+    if not approved:
+        print("[SP Sync-All] Declined by user; no junctions created.")
+        return
+
+    linked_count = 0
+    for item in items:
+        res = junction_engine.sync_asset(
+            str(item),
+            kind=args.kind,
+            yes=True,
+            force=args.force,
+            dry_run=args.dry_run,
+            store=store,
+        )
+        linked_count += 1
+    print(f"[SP Sync-All] Synced {linked_count} {args.kind}(s) across {len(agents)} agents and recorded in memory.")
+
+
+def cmd_registry(args):
+    """Inspect or prune the compact memory asset registry."""
+    if not junction_engine:
+        print("[!] junction_engine unavailable")
+        return
+    if args.action == "prune":
+        removed = junction_engine.prune_registry(store=store)
+        print(f"[SP Registry] Pruned {removed} stale entries")
+        return
+
+    reg = junction_engine.load_registry(store=store)
+    assets = reg.get("assets", {})
+    print(f"[SP Registry] {len(assets)} asset(s) in compact memory:")
+    for key in sorted(assets.keys()):
+        entry = assets[key]
+        agents_str = ",".join(entry.get("agents", []))
+        print(f"  - {entry['name']} [{entry['kind']}] agents=[{agents_str}]")
+        if entry.get("summary"):
+            print(f"    {entry['summary']}")
+
+
+def cmd_boot(args):
+    """Pre-load Mother Engine verification before other skills/tools load."""
+    if not junction_engine:
+        print("[!] junction_engine unavailable")
+        return
+    yes_flag = True if args.yes else None
+    res = junction_engine.verify_mother_engine(
+        auto_fix=args.fix,
+        yes=yes_flag,
+        store=store,
+    )
+    if args.quiet:
+        if not res["healthy"]:
+            print(
+                f"[SP Mother Engine] ATTENTION: canonical_ok={res['canonical_ok']} "
+                f"missing={res['missing']} conflicts={res['conflicts']}"
+            )
+        return
+
+    status = "HEALTHY" if res["healthy"] else "NEEDS_ATTENTION"
+    print(f"[SP Mother Engine] status={status} | canonical={res['canonical']}")
+    print(f"  Detected agents: {', '.join(res['detected_agents'])}")
+    print(f"  Linked agents:   {', '.join(res['linked'])}")
+    if res["missing"]:
+        print(f"  Missing links:   {', '.join(res['missing'])}")
+    if res["conflicts"]:
+        print(f"  Conflicts:       {', '.join(res['conflicts'])}")
+    print(f"  In memory index: {res['in_memory']}")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=f"Session Pilot Pro Plus CLI v{VERSION}",
@@ -636,6 +801,36 @@ def main():
     p_harvest.add_argument("command_line", help="Terminal command string")
     p_harvest.add_argument("--project", default="default")
 
+    # agents
+    subparsers.add_parser("agents", help="Scan and list installed AI agents/harnesses")
+
+    # sync
+    p_sync = subparsers.add_parser("sync", help="Register asset in canonical hub and junction to all agents")
+    p_sync.add_argument("target", help="Asset name or directory path")
+    p_sync.add_argument("--kind", choices=["skill", "agent", "plugin", "tool"], default="skill")
+    p_sync.add_argument("--yes", "-y", action="store_true", help="Auto-confirm propagating to all agents")
+    p_sync.add_argument("--no", "-n", action="store_true", help="Decline propagating junctions")
+    p_sync.add_argument("--force", action="store_true", help="Overwrite conflicting non-junction directories")
+    p_sync.add_argument("--dry-run", action="store_true", help="Preview without modifying filesystem")
+
+    # sync-all
+    p_sync_all = subparsers.add_parser("sync-all", help="Propagate all canonical assets of a kind to all agents")
+    p_sync_all.add_argument("--kind", choices=["skill", "agent", "plugin", "tool"], default="skill")
+    p_sync_all.add_argument("--yes", "-y", action="store_true")
+    p_sync_all.add_argument("--no", "-n", action="store_true")
+    p_sync_all.add_argument("--force", action="store_true")
+    p_sync_all.add_argument("--dry-run", action="store_true")
+
+    # registry
+    p_reg = subparsers.add_parser("registry", help="View or prune compact memory asset registry")
+    p_reg.add_argument("action", choices=["list", "prune"], default="list", nargs="?")
+
+    # boot
+    p_boot = subparsers.add_parser("boot", help="Pre-load Mother Engine verification across all agents")
+    p_boot.add_argument("--fix", action="store_true", help="Repair missing junctions")
+    p_boot.add_argument("--yes", "-y", action="store_true", help="Auto-confirm repairs")
+    p_boot.add_argument("--quiet", action="store_true", help="Print only if unhealthy")
+
     # version
     subparsers.add_parser("version", help="Print version")
 
@@ -654,6 +849,11 @@ def main():
         "memory": cmd_memory,
         "sessions": cmd_sessions,
         "harvest": cmd_harvest,
+        "agents": cmd_agents,
+        "sync": cmd_sync,
+        "sync-all": cmd_sync_all,
+        "registry": cmd_registry,
+        "boot": cmd_boot,
     }
 
     if args.command == "version":

@@ -264,6 +264,83 @@ def test_post_turn_harvest(store, R: Results):
         store.fact_delete(proj, k)
 
 
+def test_junction_mother_engine(store, R: Results):
+    import shutil
+    import tempfile
+    sys.path.insert(0, str(SCRIPT_DIR / "scripts"))
+    import junction_engine
+
+    tmp_home = Path(tempfile.mkdtemp(prefix="sp_junction_test_"))
+    try:
+        # Simulate installed agents
+        (tmp_home / ".claude" / "skills").mkdir(parents=True)
+        (tmp_home / ".gemini" / "config" / "skills").mkdir(parents=True)
+        (tmp_home / ".config" / "opencode" / "skills").mkdir(parents=True)
+        (tmp_home / ".hermes" / "skills").mkdir(parents=True)
+        (tmp_home / ".hermes" / ".agents" / "skills").mkdir(parents=True)
+
+        agents = junction_engine.discover_installed_agents(home=tmp_home, kind="skill")
+        R.check("discover_installed_agents finds all 5 mock harnesses", len(agents) == 5, f"count={len(agents)}")
+
+        # Create a sample skill in canonical ~/.claude/skills/demo-tool
+        demo_dir = tmp_home / ".claude" / "skills" / "demo-tool"
+        demo_dir.mkdir(parents=True)
+        (demo_dir / "SKILL.md").write_text(
+            "---\nname: demo-tool\ndescription: Fast token-saving demo skill.\n---\n",
+            encoding="utf-8",
+        )
+
+        # User declines propagation (yes=False)
+        res_no = junction_engine.sync_asset(
+            "demo-tool", kind="skill", home=tmp_home, yes=False, store=store
+        )
+        R.check("sync_asset respects user decline (yes=False)", res_no["approved"] is False, "")
+        R.check(
+            "declined sync does not create junctions",
+            not (tmp_home / ".hermes" / "skills" / "demo-tool").exists(),
+            "",
+        )
+
+        # User accepts propagation (yes=True)
+        res_yes = junction_engine.sync_asset(
+            "demo-tool", kind="skill", home=tmp_home, yes=True, store=store
+        )
+        R.check("sync_asset propagates when yes=True", res_yes["approved"] is True, "")
+        hermes_link = tmp_home / ".hermes" / "skills" / "demo-tool"
+        R.check(
+            "junction created in hermes and readable",
+            hermes_link.exists() and (hermes_link / "SKILL.md").exists(),
+            "",
+        )
+        R.check(
+            "junction is reparse/symlink",
+            junction_engine.is_reparse_or_symlink(hermes_link),
+            "",
+        )
+
+        # Verify compact memory registry lookup
+        hits = junction_engine.query_asset_memory("demo token", store=store)
+        R.check(
+            "memory registry resolves demo-tool in O(1)",
+            len(hits) == 1 and hits[0][2]["name"] == "demo-tool",
+            f"hits={hits}",
+        )
+
+        # Verify Mother Engine pre-load check
+        sp_dir = tmp_home / ".claude" / "skills" / "session-pilot-pro-plus"
+        (sp_dir / "scripts").mkdir(parents=True)
+        (sp_dir / "SKILL.md").write_text("---\nname: session-pilot-pro-plus\n---\n", encoding="utf-8")
+        (sp_dir / "scripts" / "sp.py").write_text("# sp\n", encoding="utf-8")
+
+        pre_health = junction_engine.verify_mother_engine(home=tmp_home, auto_fix=False, store=store)
+        R.check("verify_mother_engine detects missing agent junctions", not pre_health["healthy"] and len(pre_health["missing"]) == 4, f"missing={pre_health['missing']}")
+
+        fixed_health = junction_engine.verify_mother_engine(home=tmp_home, auto_fix=True, yes=True, store=store)
+        R.check("verify_mother_engine auto_fix repairs all junctions", fixed_health["healthy"] and len(fixed_health["linked"]) == 5, f"fixed={fixed_health}")
+    finally:
+        shutil.rmtree(tmp_home, ignore_errors=True)
+
+
 # ─── Main ──────────────────────────────────────────────────────────────────
 def main():
     import argparse
@@ -308,6 +385,7 @@ def main():
         test_loop_detection(store, R)
         test_compaction(store, R)
         test_post_turn_harvest(store, R)
+        test_junction_mother_engine(store, R)
     except Exception as e:
         R.failed.append(("Exception", str(e)))
     finally:

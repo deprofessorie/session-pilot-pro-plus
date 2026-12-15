@@ -17,6 +17,19 @@ SP_PY = ROOT_DIR / "scripts" / "sp.py"
 
 
 def main():
+    # Pre-load Mother Engine check (silent when healthy, minimal tokens)
+    try:
+        boot_proc = subprocess.run(
+            [sys.executable, str(SP_PY), "boot", "--quiet"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        if boot_proc.stdout:
+            sys.stdout.write(boot_proc.stdout)
+    except Exception:
+        pass
+
     session_id = os.environ.get("SESSION_PILOT_ID")
     cmd = [sys.executable, str(SP_PY), "recall"]
     if session_id:
